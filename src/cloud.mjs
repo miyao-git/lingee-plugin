@@ -786,6 +786,8 @@ function entryOf(row, usable) {
     // the entry's own key: a tier's is the same for every model that serves it
     key: String(row.lingeeModelId || ""),
     turnId: String(turn.lingeeModelId || row.lingeeModelId || ""),
+    // what the row of that key adds to a request that names nothing itself
+    turnCustom,
     // 0 a chat turn's own key, 1 the build key itself
     turnRank: turn === row ? 1 : 0,
     order: numberOf(row.orderNumber),
@@ -832,33 +834,12 @@ export function parseTenantCatalog(json, { tenantId = "" } = {}) {
   })
 }
 
-// What the Lingee client adds to a chat turn, by the level in the turn's
-// key: the catalog's own defaults for that key (customProperties of the row
-// it comes from). A request that already names an effort (magpie's variants)
-// keeps it.
-const TUNING = {
-  // the tiers
-  fast: { thinking: true, effort: "low" },
-  deep: { thinking: true, effort: "high" },
-  expert: { thinking: true, effort: "high", toolStream: true },
-  // the models
-  "DeepSeek-V4.1-Flash": { thinking: true },
-  "DeepSeek-V4-Pro": { thinking: true, effort: "high" },
-  "GLM-5.2": { effort: "high", toolStream: true },
-  "GLM-5.3": { effort: "high", toolStream: true },
-  "GLM-5.3-Flash": { effort: "high" },
-  "GLM-5.4": { effort: "high", toolStream: true },
-  "Kimi-K3": { effort: "high", toolStream: true },
-  "Kimi-K3.1-Pro": { effort: "high", toolStream: true },
-  "Qwen3.6-Plus": { thinking: true, effort: "medium" },
-  "Qwen3.8-Flash": { thinking: false, toolStream: true },
-  "Qwen3.8-Max": { effort: "medium", toolStream: true },
-  "Qwen4-Max": { effort: "medium", toolStream: true },
-  "Step-5-Preview": { thinking: true, effort: "medium" },
-  Hy4: { thinking: true, effort: "high" },
-}
-
-export function tuneChatBody(text, contentType = "application/json") {
+// What the catalog's row for a turn's key adds to the request: its own
+// customProperties (enable_thinking, thinking_budget, reasoning_effort,
+// tool_stream), each only when the request does not name it. A request that
+// already names an effort (magpie's variants) keeps it. `defaults` is that
+// row's customProperties; a key the catalog does not list adds nothing.
+export function tuneChatBody(text, contentType = "application/json", defaults = null) {
   if (typeof text !== "string" || !/json/i.test(String(contentType))) return text
   let body
   try {
@@ -869,15 +850,25 @@ export function tuneChatBody(text, contentType = "application/json") {
   if (!body || typeof body !== "object" || typeof body.model !== "string" || !body.model.startsWith("lg:")) {
     return text
   }
-  const level = body.model.split("/")[2] || ""
-  const t = TUNING[level]
-  if (!t) return text
-  if (t.thinking !== undefined && body.enable_thinking === undefined && body.thinking === undefined) {
-    body.enable_thinking = t.thinking
+  const row = objectOf(defaults)
+  if (!row) return text
+  if (typeof row.enable_thinking === "boolean" && body.enable_thinking === undefined && body.thinking === undefined) {
+    body.enable_thinking = row.enable_thinking
   }
-  if (t.effort && body.reasoning_effort === undefined) body.reasoning_effort = t.effort
-  if (t.toolStream && Array.isArray(body.tools) && body.tools.length > 0 && body.tool_stream === undefined) {
-    body.tool_stream = true
+  if (Number.isFinite(row.thinking_budget) && body.thinking_budget === undefined) {
+    body.thinking_budget = row.thinking_budget
+  }
+  if (typeof row.reasoning_effort === "string" && body.reasoning_effort === undefined) {
+    body.reasoning_effort = row.reasoning_effort
+  }
+  // tool streaming only matters to a request that has tools
+  if (
+    typeof row.tool_stream === "boolean" &&
+    Array.isArray(body.tools) &&
+    body.tools.length > 0 &&
+    body.tool_stream === undefined
+  ) {
+    body.tool_stream = row.tool_stream
   }
   return JSON.stringify(body)
 }

@@ -305,6 +305,7 @@ test("parseTenantCatalog lists the client's 开发 picker entries in its order",
   const fast = entries[0]
   expect(fast).toMatchObject({ modelId: "deepseek-v4.1-flash-prd", level: "fast", order: 1, rate: 0.3 })
   expect(fast.turnId).toBe("lg:production/work_manage/fast/default/lg_harness_turn")
+  expect(fast.turnCustom).toEqual({ stream: true, enable_thinking: true, reasoning_effort: "low" })
   expect(fast.efforts).toEqual([])
   expect(fast.context).toBe(1000000)
   expect(fast.contextOptions).toEqual([200000, 400000, 600000, 1000000])
@@ -329,6 +330,7 @@ test("parseTenantCatalog lists the client's 开发 picker entries in its order",
   // four steps up to 1M and 低 / 高 / 极致, starting on the row's own
   const glm54 = entries[3]
   expect(glm54.turnId).toBe("lg:production/build/GLM-5.4/default/default/kwork")
+  expect(glm54.turnCustom).toEqual({ reasoning_effort: "high" })
   expect(glm54).toMatchObject({ rate: 1.6, context: 1000000, contextDefault: 200000, image: false })
   expect(glm54.efforts).toEqual(["low", "high", "max"])
   expect(glm54.effortDefault).toBe("high")
@@ -351,6 +353,7 @@ test("parseTenantCatalog lists the client's 开发 picker entries in its order",
   // a shared row keeps the turn key of its own model
   const qwen = entries[6]
   expect(qwen.turnId).toBe("lg:production/work/Qwen4-Max/default/lg_harness_turn")
+  expect(qwen.turnCustom).toEqual({ stream: true, tool_stream: true, reasoning_effort: "medium" })
   expect(qwen.efforts).toEqual(["low", "high", "xhigh"])
   expect(qwen.effortDefault).toBe("high")
 
@@ -458,55 +461,50 @@ test("catalogFromCloud names an entry by its level", () => {
   expect(live["kimi-k3.1-pro"].api.id).toBe("lg:production/build/Kimi-K3.1-Pro/default/default")
 })
 
-test("tuneChatBody adds the parameters Lingee's client uses for a turn", () => {
-  const deepseek = JSON.parse(
-    tuneChatBody(
-      JSON.stringify({
-        model: "lg:production/work_manage/fast/default/lg_harness_turn",
-        messages: [{ role: "user", content: "hi" }],
-        stream: true,
-      }),
-    ),
-  )
-  expect(deepseek.enable_thinking).toBe(true)
-  expect(deepseek.reasoning_effort).toBe("low")
+test("tuneChatBody adds the defaults of the key's own catalog row", () => {
+  const turn = (body, defaults) => JSON.parse(tuneChatBody(JSON.stringify(body), "application/json", defaults))
+  const tools = [{ type: "function", function: { name: "x" } }]
 
-  const glm = JSON.parse(
-    tuneChatBody(
-      JSON.stringify({
-        model: "lg:production/work_manage/GLM-5.3/default/lg_harness_turn",
-        tools: [{ type: "function", function: { name: "x" } }],
-        messages: [],
-      }),
-    ),
+  // what the fast tier's chat row carries
+  const fast = turn(
+    { model: "lg:production/work_manage/fast/default/lg_harness_turn", messages: [{ role: "user", content: "hi" }], stream: true },
+    { stream: true, enable_thinking: true, reasoning_effort: "low" },
   )
-  expect(glm.enable_thinking).toBeUndefined()
-  expect(glm.reasoning_effort).toBe("high")
+  expect(fast.enable_thinking).toBe(true)
+  expect(fast.reasoning_effort).toBe("low")
+
+  // a row's thinking budget rides along; a row that names no tool streaming adds none
+  const expert = turn({ model: "lg:production/build/expert/default/default", messages: [], tools }, {
+    enable_thinking: true,
+    thinking_budget: 4096,
+    reasoning_effort: "high",
+  })
+  expect(expert).toMatchObject({ enable_thinking: true, thinking_budget: 4096, reasoning_effort: "high" })
+  expect(expert.tool_stream).toBeUndefined()
+
+  // tool streaming only goes to a request that has tools
+  const glm = turn({ model: "lg:production/work_manage/GLM-5.2/default/lg_harness_turn", messages: [], tools }, {
+    stream: true,
+    tool_stream: true,
+    reasoning_effort: "high",
+  })
   expect(glm.tool_stream).toBe(true)
+  expect(glm.reasoning_effort).toBe("high")
+  const noTools = turn({ model: "lg:production/work_manage/GLM-5.2/default/lg_harness_turn", messages: [] }, { tool_stream: true })
+  expect(noTools.tool_stream).toBeUndefined()
 
-  const chosen = JSON.parse(
-    tuneChatBody(
-      JSON.stringify({
-        model: "lg:production/work_manage/GLM-5.3/default/lg_harness_turn",
-        reasoning_effort: "max",
-        messages: [],
-      }),
-    ),
+  // a request that already names an effort (magpie's variant) keeps it
+  const chosen = turn(
+    { model: "lg:production/work_manage/GLM-5.3/default/lg_harness_turn", reasoning_effort: "max", messages: [] },
+    { reasoning_effort: "high" },
   )
   expect(chosen.reasoning_effort).toBe("max")
 
-  const qwen = JSON.parse(
-    tuneChatBody(
-      JSON.stringify({
-        model: "lg:production/work_manage/Qwen3.8-Flash/default/lg_harness_turn",
-        messages: [],
-      }),
-    ),
-  )
-  expect(qwen.enable_thinking).toBe(false)
-
+  // a key the catalog does not list, and a model that is not a Lingee key
+  const unlisted = JSON.stringify({ model: "lg:production/work_manage/fast/default/lg_harness_turn", messages: [] })
+  expect(tuneChatBody(unlisted)).toBe(unlisted)
   const plain = JSON.stringify({ model: "deepseek-v4.1-flash-prd", messages: [] })
-  expect(tuneChatBody(plain)).toBe(plain)
+  expect(tuneChatBody(plain, "application/json", { reasoning_effort: "high" })).toBe(plain)
 })
 
 test("the cloud headers carry both tokens and the tenant identity", () => {

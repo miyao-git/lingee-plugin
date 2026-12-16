@@ -26,10 +26,13 @@ const catalog = {
   code: 200,
   data: [
     catalogRow("deepseek-v4.1-flash-prd", "lg:production/build/fast/default/default"),
-    catalogRow("deepseek-v4.1-flash-prd", "lg:production/work_manage/fast/default/lg_harness_turn"),
+    catalogRow("deepseek-v4.1-flash-prd", "lg:production/work_manage/fast/default/lg_harness_turn", {
+      customProperties: { stream: true, enable_thinking: true, reasoning_effort: "low" },
+    }),
     catalogRow("glm-5.3-high-prd", "lg:production/build/GLM-5.3/default/default", { consumptionCoefficient: 1.2 }),
     catalogRow("glm-5.3-high-prd", "lg:production/work_manage/GLM-5.3/default/lg_harness_turn", {
       consumptionCoefficient: 1.2,
+      customProperties: { stream: true, tool_stream: true, reasoning_effort: "high" },
     }),
   ],
 }
@@ -120,7 +123,10 @@ test("the cloud loader sends the tenant headers, cookie and tuned body", async (
     }),
   })
   expect(res.status).toBe(200)
-  const req = seen[0]
+  // the model list was not read in this process: the first turn reads the
+  // catalog for the key's defaults
+  expect(seen.some((r) => r.path.endsWith("/lingee/model-config"))).toBe(true)
+  const req = seen.find((r) => r.path.endsWith("/chat/completions"))
   expect(req.path).toBe("/maas/proxy/v1/chat/completions")
   // the gateway's own token is replaced by the Lingee tenant token
   expect(req.headers.authorization).toBe("Bearer tenant-token")
@@ -169,10 +175,27 @@ test("the cloud loader gives GLM/Kimi turns their tool streaming", async () => {
       tools: [{ type: "function", function: { name: "x", parameters: { type: "object" } } }],
     }),
   })
-  const body = JSON.parse(seen[0].body)
+  const body = JSON.parse(seen.find((r) => r.path.endsWith("/chat/completions")).body)
   expect(body.reasoning_effort).toBe("high")
   expect(body.tool_stream).toBe(true)
   expect(body.enable_thinking).toBeUndefined()
+})
+
+test("a turn for a key the catalog does not list is sent as it is", async () => {
+  const hooks = await LingeeAuthPlugin({ client: {} })
+  const loader = await hooks.auth.loader(getAuth)
+  seen.length = 0
+  const body = JSON.stringify({
+    model: "lg:production/work/Other/default/lg_harness_turn",
+    messages: [],
+    tools: [{ type: "function", function: { name: "x", parameters: { type: "object" } } }],
+  })
+  await loader.fetch(`${loader.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  })
+  expect(seen.find((r) => r.path.endsWith("/chat/completions")).body).toBe(body)
 })
 
 test("provider.models reads the tenant catalog and maps the turn keys", async () => {

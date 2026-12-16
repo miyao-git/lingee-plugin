@@ -111,7 +111,7 @@ magpie codex lingee/kimi-k3
 - **能力键**：优先用目录里该模型同一档位的 `work_manage/…/lg_harness_turn`，没有就依次取 `work`、`task`、`work_daily_office`、`manage_ling` 的对话键，再没有就用选择器那一行自己的键（租户自己的模型和深度、专家档位属于这一种，桌面端发的也是这个键）。这些键都用真实账号发过一次对话确认可用。
 - **上下文**按客户端的规则算：固定四档 200K / 400K / 600K / 1M，按该行 `capability.limit.context` 截断（没写就按 1M），magpie 里填用户能选到的最大值；客户端自己默认选 200K，magpie 没有这个选择器。DeepSeek V4.1 Flash / V4 Pro 实测确认上游接受 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）。
 - **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（GLM-5.3-Flash、Qwen4-Max）在这里显示 32k，客户端显示 131k。
-- **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件只按档位补上能力键那一行的上游默认值，客户端自己默认选的是选择器那一行的 `customProperties.reasoning_effort`。
+- **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件把这次用的能力键那一行目录行的 `customProperties` 补进请求（见「它是怎么工作的」）。
 - **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按上面的倍率计。
 - 客户端下架的模型会跟着消失（例如 2026-12 的目录里已经没有 Qwen3.6 Plus 和 GLM-5.3 Max）。内置表只在登录前、没有目录可读时用。
 - magpie 默认只显示你勾选的模型；其余模型在 `magpie models` 里会列在 “not exposed (not picked)” 下，用 `magpie provider models lingee +<model>` 加上，或在 magpie 应用里勾选。
@@ -122,7 +122,7 @@ magpie codex lingee/kimi-k3
   - Kimi K3：443 → 797
 
   说明档位有效，但简单问题上 low/high 可能差别很小，`max` 更容易把输出预算全花在思考上（max_tokens 小时可能只返回思考、正文为空）。灵基桌面端「开发」页的模型选择器里有同样的「思考强度」和「上下文窗口」选择器（档位条目除外）；插件把同一组档位暴露给 magpie，可以自行选择。
-- 如果套餐新增模型，插件会在模型目录变化后反映出来；也可以更新 `FALLBACK` 表里的内置元数据。
+- 如果套餐新增模型，插件不用改：客户端选择器里出现后，列表、顺序、id、倍率、上下文、思考强度、输出上限和对话请求的默认参数都跟着目录走。例外只有两处：新的**档位**（fast / deep / expert 之外）要加进 `TIER_RANK`，否则会被当成普通模型；要在 magpie 里显示**价格**的话，把每 token 价格加进 `FALLBACK` 表。
 
 ## 它是怎么工作的
 
@@ -148,8 +148,10 @@ magpie codex lingee/kimi-k3
 - `POST https://app.lingee.com/maas/proxy/v1/chat/completions`，带
   `Authorization: Bearer <tenantUserToken>`、`X-Lingee-Tenant-User-Token`、`X-Lingee-Token`、
   `X-Lingee-Tenant-Id` / `X-Lingee-Account-Id` / `X-Lingee-User-Id` 和 `Cookie: kwork_token=…`；
-- 模型名用租户目录里的能力键（`lg:…/lg_harness_turn`），并按灵基客户端的习惯补
-  `enable_thinking` / `reasoning_effort` / `tool_stream`；
+- 模型名用租户目录里的能力键（`lg:…`），并把目录里这一行的 `customProperties` 中的
+  `enable_thinking` / `thinking_budget` / `reasoning_effort` / `tool_stream` 补进请求：请求里已经有的
+  不覆盖（magpie 选的档位优先），`tool_stream` 只在请求带 tools 时补。这些默认值在读模型列表时
+  记下；这次进程还没读过列表时，第一条对话会自己读一次目录；
 - 租户令牌快到期时用 `auth.refresh` 重新换；kwork token 失效则标记账号需要重新登录。
 
 ### 每日签到
@@ -165,8 +167,8 @@ magpie codex lingee/kimi-k3
 - agent/magpie 的 `authorization`（例如 `Bearer magpie`，那是 agent 到本机 magpie 网关的本地令牌）、
   `x-api-key`、`x-stainless-*`、`anthropic-*`、`x-title`、`x-app`、cookies、
   `Origin`/`Referer` 以及 agent 的 `User-Agent` 都不会转发给上游。
-- 请求体是标准的 chat/completions 字段，插件只按灵基客户端的习惯追加
-  `enable_thinking` / `reasoning_effort` / `tool_stream`，不添加 magpie 专有字段。
+- 请求体是标准的 chat/completions 字段，插件只追加目录里该能力键那一行的
+  `enable_thinking` / `thinking_budget` / `reasoning_effort` / `tool_stream`，不添加 magpie 专有字段。
 
 ## 限制
 
@@ -175,7 +177,7 @@ magpie codex lingee/kimi-k3
 - 多租户账号用账号密码/验证码方式登录时要填租户代码；留空时使用默认租户。
 - **金蝶云授权登录不能中途选租户**：多个租户且灵基没有给出默认租户时会被拒绝。灵基客户端的做法是弹出选租户页面，选中的租户会存成默认（`/oauth2/login` 带 `setDefaultTenant: true`），下次自动选中。以后有需要，可以加一个「金蝶云授权登录（指定租户）」方式，在打开浏览器之前问租户代码；`oauthLogin` 已经留了 `setDefaultTenant` 参数。
 - 模型列表是租户目录里客户端「开发」页选择器的条目，登录后实时读取；客户端上下架模型后跟着变。目录不带每 token 价格，新模型在 magpie 里显示价格为 0。
-- 灵基客户端没有“思考强度”选择器，插件是把模型元数据里的档位变成 magpie 的推理档位；档位对上游有效，但 low/high 在简单问题上差别可能很小。
+- 灵基桌面端「开发」页有「思考强度」和「上下文窗口」选择器，插件把同一组档位变成 magpie 的推理档位、把可选的最大窗口填成上下文；magpie 没有上下文窗口选择器。档位对上游有效，但 low/high 在简单问题上差别可能很小。
 
 ## 安全
 

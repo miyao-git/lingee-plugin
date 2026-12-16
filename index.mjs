@@ -251,6 +251,30 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
 
   const loginFailure = (e) => ({ type: "failed", error: e?.message ?? String(e) })
 
+  // The catalog's own defaults for each capability key a turn may send, for
+  // a request that names none: filled when the model list is read, and by
+  // the first turn when the list was not read in this process.
+  const turnDefaults = new Map()
+  let turnDefaultsTriedAt = 0
+  let turnDefaultsLoading = null
+  const rememberTurnDefaults = (json, tenantId) => {
+    turnDefaults.clear()
+    for (const e of parseTenantCatalog(json, { tenantId })) turnDefaults.set(e.turnId, e.turnCustom)
+  }
+  const ensureTurnDefaults = (auth) => {
+    if (turnDefaults.size > 0) return undefined
+    if (turnDefaultsLoading) return turnDefaultsLoading
+    if (Date.now() - turnDefaultsTriedAt < 300000) return undefined
+    turnDefaultsTriedAt = Date.now()
+    turnDefaultsLoading = fetchTenantCatalog(auth)
+      .then((json) => rememberTurnDefaults(json, auth?.tenantId))
+      .catch((e) => log("warn", `cloud turn defaults unavailable: ${e?.message ?? e}`))
+      .finally(() => {
+        turnDefaultsLoading = null
+      })
+    return turnDefaultsLoading
+  }
+
   const validateAccount = (v) => {
     const u = normalizeUsername(v)
     if (!u) return "请填写灵基账号（手机号或邮箱）"
@@ -580,7 +604,12 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
             let stream = false
             try {
               if (typeof body === "string" && /\/chat\/completions$/.test(new URL(url).pathname)) {
-                body = tuneChatBody(body, "application/json")
+                let model
+                try {
+                  model = JSON.parse(body)?.model
+                } catch {}
+                if (typeof model === "string" && model.startsWith("lg:")) await ensureTurnDefaults(current)
+                body = tuneChatBody(body, "application/json", turnDefaults.get(model))
                 try {
                   stream = JSON.parse(body)?.stream === true
                 } catch {}
@@ -600,7 +629,9 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
       async models(provider, { auth } = {}) {
         if (auth?.source !== "cloud" || !auth?.token) return provider?.models ?? {}
         try {
-          const live = catalogFromCloud(await fetchTenantCatalog(auth), { tenantId: auth.tenantId })
+          const json = await fetchTenantCatalog(auth)
+          rememberTurnDefaults(json, auth.tenantId)
+          const live = catalogFromCloud(json, { tenantId: auth.tenantId })
           if (Object.keys(live).length > 0) return live
         } catch (e) {
           if (e?.status === 401 || e?.status === 403) {
