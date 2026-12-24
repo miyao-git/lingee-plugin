@@ -82,6 +82,36 @@ test("pointsUsage reports a shape it cannot show instead of a zero window", () =
   expect(typeof usage.error).toBe("string")
 })
 
+test("pointsUsage lets the shared pool take over when the subscription is spent", () => {
+  // spent subscription, pool with points left: routing reads the pool
+  const spent = pointsUsage({ totalPoints: 1000, usedPoints: 1000, sharedQuota: 5000, sharedUsed: 120 })
+  expect(spent.windows[0]).toMatchObject({ name: "订阅积分", amount: 1000, limit: 1000, aside: true })
+  expect(spent.windows[1]).toMatchObject({ name: "共享积分", amount: 120, limit: 5000 })
+  expect(spent.windows[1].aside).toBeUndefined()
+
+  // an account with the pool alone
+  const alone = pointsUsage({ totalPoints: 0, usedPoints: 0, sharedQuota: 5000, sharedUsed: 120 })
+  expect(alone.windows).toHaveLength(1)
+  expect(alone.windows[0]).toMatchObject({ name: "共享积分", amount: 120, limit: 5000 })
+  expect(alone.windows[0].aside).toBeUndefined()
+
+  // nothing left in either pool, or the cloud says the account is out
+  for (const points of [
+    { totalPoints: 1000, usedPoints: 1000, sharedQuota: 5000, sharedUsed: 5000 },
+    { totalPoints: 1000, usedPoints: 1000, sharedQuota: 5000, sharedUsed: 120, depleted: true },
+    { totalPoints: 1000, usedPoints: 1000, sharedQuota: 5000, sharedUsed: 120, depleted: "true" },
+  ]) {
+    const out = pointsUsage(points)
+    expect(out.windows[0].aside).toBeUndefined()
+    expect(out.windows[1].aside).toBe(true)
+  }
+
+  // a subscription with points left keeps the pool beside it
+  const left = pointsUsage({ totalPoints: 1000, usedPoints: 999, sharedQuota: 5000, sharedUsed: 120 })
+  expect(left.windows[0].aside).toBeUndefined()
+  expect(left.windows[1].aside).toBe(true)
+})
+
 // One row of the tenant catalog, as the server sends it: the key's parts
 // are environment / domain / level / sub-domain / scene.
 const catalogRow = (modelId, lingeeModelId, extra = {}) => {
@@ -356,11 +386,14 @@ test("parseTenantCatalog lists the client's 开发 picker entries in its order",
   expect(qwen.turnCustom).toEqual({ stream: true, tool_stream: true, reasoning_effort: "medium" })
   expect(qwen.efforts).toEqual(["low", "high", "xhigh"])
   expect(qwen.effortDefault).toBe("high")
+  // no capability on either row: the catalog says nothing of image input
+  expect(qwen).toMatchObject({ image: false, imageDeclared: false })
 
   const flash = entries[7]
   expect(flash.turnId).toBe("lg:production/work/DeepSeek-V4.1-Flash/default/lg_harness_turn")
   expect(flash.efforts).toEqual(["low", "high", "max"])
   expect(flash.output).toBe(393216)
+  expect(flash).toMatchObject({ image: true, imageDeclared: true })
 
   expect(parseTenantCatalog({})).toEqual([])
   expect(parseTenantCatalog({ data: [] })).toEqual([])
@@ -443,6 +476,37 @@ test("catalogFromCloud builds the picker's entries with what the client offers e
   expect(flash.cost.input).toBe(0.29754)
 
   expect(Object.keys(live["qwen4-max"].variants)).toEqual(["low", "high", "xhigh"])
+  // no capability in the catalog: the built-in table's verified image support
+  // and output cap stand in, and it carries no price
+  expect(live["qwen4-max"].capabilities.input.image).toBe(true)
+  expect(live["qwen4-max"].capabilities.attachment).toBe(true)
+  expect(live["qwen4-max"].limit.output).toBe(131072)
+  expect(live["qwen4-max"].cost.input).toBe(0)
+})
+
+test("catalogFromCloud takes image input from the catalog when it says so", () => {
+  const qwen4 = (capability) =>
+    catalogFromCloud({
+      data: [catalogRow("qwen4-max-prd", "lg:production/build/Qwen4-Max/default/default", { capability })],
+    })["qwen4-max"]
+
+  // text only, said outright: the built-in table does not override it
+  const textOnly = qwen4(JSON.stringify({ limit: { output: 32768 }, modalities: { input: ["text"] } }))
+  expect(textOnly.capabilities.input.image).toBe(false)
+  expect(textOnly.capabilities.attachment).toBe(false)
+  expect(textOnly.limit.output).toBe(32768)
+
+  // a capability that says nothing of image input: the verified support stands
+  // in, the catalog's own limits still win
+  const silent = qwen4(JSON.stringify({ limit: { output: 65536 } }))
+  expect(silent.capabilities.input.image).toBe(true)
+  expect(silent.limit.output).toBe(65536)
+
+  // a model the table does not vouch for stays text only
+  const other = catalogFromCloud({
+    data: [catalogRow("kimi-k3-prd", "lg:production/build/Kimi-K3/default/default")],
+  })["kimi-k3"]
+  expect(other.capabilities.input.image).toBe(false)
 })
 
 test("catalogFromCloud names an entry by its level", () => {

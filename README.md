@@ -57,7 +57,7 @@ magpie models | grep lingee
 `magpie quota` 会显示：
 
 - `订阅积分`：已用 / 总额（`work/user/points` 的 `usedPoints` / `totalPoints`）
-- `共享积分`：共享池的已用 / 总额（`sharedUsed` / `sharedQuota`，不参与路由判断）
+- `共享积分`：共享池的已用 / 总额（`sharedUsed` / `sharedQuota`）。平时只作展示；订阅积分用满（或账号只有共享池）、共享池还有余额且云端没标记 `depleted` 时，改由它参与路由判断，订阅积分转为展示（仍显示 100%）
 - 过期时间（`expireDate`）
 
 额度在 magpie 的供应商账号卡片、`magpie quota` 和网关 `GET /v1/magpie/quotas` 中都能看到。
@@ -96,7 +96,7 @@ magpie codex lingee/kimi-k3
 | GLM-5.3 | `glm-5.3-high` | `build/GLM-5.3/default/default/kwork` | 1.2 | 1M | 131k | low / high / max |
 | GLM-5.3-Flash | `glm-5.3-flash` | `build/GLM-5.3-Flash/default/default/kwork` | 0.2 | 1M | 32k | low / high / max |
 | GLM-5.2 | `glm-5.2-max` | `work_manage/GLM-5.2/default/lg_harness_turn` | 1.2 | 1M | 131k | high / max |
-| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 32k | low / high / xhigh |
+| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 131k | low / high / xhigh |
 | Qwen3.8-Max | `qwen3.8-max` | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1.6 | 1M | 131k | low / medium / xhigh |
 | Qwen3.8-Flash | `qwen3.8-flash` | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 0.1 | 1M | 131k | low / medium / xhigh |
 | Kimi-K3.1-Pro | `kimi-k3.1-pro` | `work/Kimi-K3.1-Pro/default/lg_harness_turn` | 3.4 | 1M | 131k | low / medium / high / max |
@@ -110,7 +110,8 @@ magpie codex lingee/kimi-k3
 - **快速 / 深度 / 专家** 是客户端里的档位，不是某个模型：它们的键在目录里是几个模型共用的，插件每个档位只留一条。客户端不给档位提供「思考强度」，插件也不提供。
 - **能力键**：优先用目录里该模型同一档位的 `work_manage/…/lg_harness_turn`，没有就依次取 `work`、`task`、`work_daily_office`、`manage_ling` 的对话键，再没有就用选择器那一行自己的键（租户自己的模型和深度、专家档位属于这一种，桌面端发的也是这个键）。这些键都用真实账号发过一次对话确认可用。
 - **上下文**按客户端的规则算：固定四档 200K / 400K / 600K / 1M，按该行 `capability.limit.context` 截断（没写就按 1M），magpie 里填用户能选到的最大值；客户端自己默认选 200K，magpie 没有这个选择器。DeepSeek V4.1 Flash / V4 Pro 实测确认上游接受 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）。
-- **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（GLM-5.3-Flash、Qwen4-Max）在这里显示 32k，客户端显示 131k。
+- **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（如 GLM-5.3-Flash）在这里显示 32k，客户端显示 131k；Qwen4-Max 按客户端的 131k 写进了内置表。
+- **识图**以目录的 `capability` 为准（`modalities.input` 含 `image`，或 `attachment: true`）；目录没写图像输入的行按纯文本提供给 magpie。例外是 Qwen4-Max：目录没有 capability，内置表按实测能读图标了 `verifiedImage`，图片直接发给它，不再让 magpie 另发一次视觉请求。
 - **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件把这次用的能力键那一行目录行的 `customProperties` 补进请求（见「它是怎么工作的」）。
 - **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按上面的倍率计。
 - 客户端下架的模型会跟着消失（例如 2026-12 的目录里已经没有 Qwen3.6 Plus 和 GLM-5.3 Max）。内置表只在登录前、没有目录可读时用。
@@ -218,10 +219,12 @@ bun test                      # 单元测试（不需要账号）
 
 - 云端账号（真实账号）：账号密码登录、租户令牌交换、`provider test`（约 0.5–0.7 s）、`magpie quota`（订阅积分 / 共享积分 / 有效期）、云端直连对话和经 magpie 网关的对话（含 `reasoning_effort`）全部通过；带 `Authorization: Bearer magpie` 和 Claude Code 头的网关请求返回 200，上游只收到灵基租户令牌和灵基 UA。
 - 长上下文实测：DeepSeek V4.1 Flash 在 212,864 / 508,952 / 970,963 输入 token 时均返回 200，超过 100 万 token 返回 `Range of input length should be [1, 1000000]`；DeepSeek V4 Pro 在 508,670 token 时返回 200。结论是这两个模型的真实输入上限为 1M，客户端统一上报的 200k 只是保守值。
-- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、签到、令牌刷新和账户构建的端到端测试，以及金蝶云授权登录的整条链路（配置、回调监听、租户、换 token），35 个测试全部通过。
+- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、签到、令牌刷新和账户构建的端到端测试，以及金蝶云授权登录的整条链路（配置、回调监听、租户、换 token），40 个测试全部通过。
 - 金蝶云授权登录用真实账号在 2026-12-15 验证过：授权页（`redirect_uri` 带 `client_type=http://127.0.0.1:<端口>/cb?x`）能正常登录授权，回调页把浏览器跳回本机端口（Windows 浏览器 → WSL 监听 `0.0.0.0`），state 核对一致，`user-tenants` / `oauth2/login` / `tenant-token` / 积分 / 模型目录全部 200；magpie 的「回调 URL」粘贴路径用它的 `loopbackPorts` 逻辑验证过能识别我们的端口。
 - 多租户账号的金蝶云授权登录没有真实账号可验证，行为按灵基客户端的代码实现（单租户、默认租户；需要选择时报错）。
 - 签到接口用真实账号验证过：`overview` 的字段与客户端一致；首次 `magpie accounts checkin` 返回 `claimed +5`，再跑一次返回 `done`（already），不会重复领取。
+- Qwen4-Max 在 2026-12-24 用真实账号实测：两张生成的数字图（7 和 3）都答对，`max_tokens: 131072` 和 `200000` 都返回 200；目录里它的行 `capability` 为 null。
+- 共享积分接管只有单元测试覆盖；真实账号的 `/work/user/points` 里有 `depleted`（当前 `false`），额度用满时的接管行为没有账号可验证。
 - 测试和仓库里不使用真实密码；SMS/MFA 的完整分支依赖服务端实际触发，遇到时按终端提示输入验证码即可。
 
 ## 许可

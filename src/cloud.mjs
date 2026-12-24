@@ -510,6 +510,13 @@ export function pointsUsage(points, auth = {}) {
   const sharedUsed = num(points?.sharedUsed)
   const until = msOf(points?.expireDate)
   const resetsAt = until ? new Date(until).toISOString() : undefined
+  // The shared pool stays beside the subscription, out of routing (magpie
+  // reads no window set aside), while the subscription has points. Once it
+  // is spent, routing reads the pool instead; the subscription is still
+  // shown, at 100%.
+  const depleted = points?.depleted === true || points?.depleted === "true"
+  const sharedActive =
+    (total <= 0 || used >= total) && sharedTotal > 0 && sharedUsed < sharedTotal && !depleted
   const windows = []
   if (total > 0) {
     windows.push({
@@ -517,6 +524,7 @@ export function pointsUsage(points, auth = {}) {
       amount: used,
       limit: total,
       unit: "积分",
+      ...(sharedActive ? { aside: true } : {}),
       ...(resetsAt ? { resetsAt } : {}),
     })
   }
@@ -526,7 +534,7 @@ export function pointsUsage(points, auth = {}) {
       amount: sharedUsed,
       limit: sharedTotal,
       unit: "积分",
-      aside: true,
+      ...(sharedActive ? {} : { aside: true }),
       ...(resetsAt ? { resetsAt } : {}),
     })
   }
@@ -800,6 +808,8 @@ function entryOf(row, usable) {
     efforts,
     effortDefault: effortDefaultOf(row, efforts),
     image: input.includes("image") || cap?.attachment === true,
+    // the catalog says nothing of image input: the built-in table may vouch for it
+    imageDeclared: Array.isArray(cap?.modalities?.input) || typeof cap?.attachment === "boolean",
     video: input.includes("video"),
     reasoning: cap?.reasoning !== false,
   }
