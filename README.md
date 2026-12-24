@@ -79,28 +79,7 @@ magpie codex lingee/kimi-k3
 
 ## 模型
 
-插件把灵基桌面端「开发」页模型选择器里的条目原样提供给 magpie。客户端读的是租户目录 `GET /maas/proxy/v1/lingee/model-config?env=production&tenantId=<租户>`（它自己的 sidecar 调的是 `/maas/v1/lingee/model-config`），取 `domain` 为 `build` / `build_kd_claude` 的行：租户自己的行在前，公共的默认场景行在后，按档位（快速 → 深度 → 专家）和 `orderNumber` 排序。
-
-当前租户的目录（2026-12-15）：
-
-| 选择器里的名字 | magpie 里的 id | 上游能力键 | 积分倍率 | 上下文 | 输出 | 推理档位 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 快速 | `fast` | `work_manage/fast/default/lg_harness_turn` | 0.3 | 1M | 393k | 无 |
-| 深度 | `deep` | `build/deep/default/default` | 0.9 | 1M | 131k | 无 |
-| 专家 | `expert` | `build/expert/default/default` | 1.2 | 1M | 131k | 无 |
-| GLM-5.4 | `glm-5.4` | `build/GLM-5.4/default/default/kwork` | 1.6 | 1M | 131k | low / high / max |
-| GLM-5.3 | `glm-5.3-high` | `build/GLM-5.3/default/default/kwork` | 1.2 | 1M | 131k | low / high / max |
-| GLM-5.3-Flash | `glm-5.3-flash` | `build/GLM-5.3-Flash/default/default/kwork` | 0.2 | 1M | 32k | low / high / max |
-| GLM-5.2 | `glm-5.2-max` | `work_manage/GLM-5.2/default/lg_harness_turn` | 1.2 | 1M | 131k | high / max |
-| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 131k | low / high / xhigh |
-| Qwen3.8-Max | `qwen3.8-max` | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1.6 | 1M | 131k | low / medium / xhigh |
-| Qwen3.8-Flash | `qwen3.8-flash` | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 0.1 | 1M | 131k | low / medium / xhigh |
-| Kimi-K3.1-Pro | `kimi-k3.1-pro` | `work/Kimi-K3.1-Pro/default/lg_harness_turn` | 3.4 | 1M | 131k | low / medium / high / max |
-| Kimi-K3 | `kimi-k3` | `work_manage/Kimi-K3/default/lg_harness_turn` | 3 | 1M | 131k | low / high / max |
-| Step-5-Preview | `step-5-preview` | `work_daily_office/Step-5-Preview/default/lg_harness_turn` | 0.8 | 1M | 65k | low / medium / high |
-| Hy4 | `tencent-hy4` | `work/Hy4/default/lg_harness_turn` | 0.5 | 1M | 64k | high |
-| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` | `work/DeepSeek-V4.1-Flash/default/lg_harness_turn` | 0.3 | 1M | 393k | low / high / max |
-| DeepSeek-V4-Pro | `deepseek-v4-pro` | `work_manage/DeepSeek-V4-Pro/default/lg_harness_turn` | 1 | 1M | 131k | high / max |
+插件把灵基桌面端「开发」页模型选择器里的条目原样提供给 magpie。客户端读的是租户目录 `GET /maas/proxy/v1/lingee/model-config?env=production&tenantId=<租户>`（它自己的 sidecar 调的是 `/maas/v1/lingee/model-config`），取 `domain` 为 `build` / `build_kd_claude` 的行：租户自己的行在前，公共的默认场景行在后，按档位（快速 → 深度 → 专家）和 `orderNumber` 排序；当前租户有哪些条目，用 `magpie models | grep lingee` 看。
 
 - **id**：条目在 magpie 里的 id 就是它在客户端里的档位名（`GLM-5.4` → `glm-5.4`，`快速` → `fast`），档位背后的模型换了 id 也不变。已经发布过的 id 保持原样（`glm-5.3-high`、`glm-5.2-max`、`tencent-hy4`）。
 - **快速 / 深度 / 专家** 是客户端里的档位，不是某个模型：它们的键在目录里是几个模型共用的，插件每个档位只留一条。客户端不给档位提供「思考强度」，插件也不提供。
@@ -109,8 +88,8 @@ magpie codex lingee/kimi-k3
 - **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（如 GLM-5.3-Flash）在这里显示 32k，客户端显示 131k；Qwen4-Max 按客户端的 131k 写进了内置表。
 - **识图**以目录的 `capability` 为准（`modalities.input` 含 `image`，或 `attachment: true`）；目录没写图像输入的行按纯文本提供给 magpie。例外是 Qwen4-Max：目录没有 capability，内置表按实测能读图标了 `verifiedImage`，图片直接发给它，不再让 magpie 另发一次视觉请求。
 - **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件把这次用的能力键那一行目录行的 `customProperties` 补进请求（见「它是怎么工作的」）。
-- **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按上面的倍率计。
-- 客户端下架的模型会跟着消失（例如 2026-12 的目录里已经没有 Qwen3.6 Plus 和 GLM-5.3 Max）。内置表只在登录前、没有目录可读时用。
+- **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按目录里该行的倍率计。
+- 客户端下架的模型会跟着消失。内置表只在登录前、没有目录可读时用。
 - magpie 默认只显示你勾选的模型；其余模型在 `magpie models` 里会列在 “not exposed (not picked)” 下，用 `magpie provider models lingee +<model>` 加上，或在 magpie 应用里勾选。
 - 实测同一道中等难度题（12 个约数的最小整数），low → max 的 reasoning tokens：
   - DeepSeek V4.1 Flash：318 → 900（max 用满输出预算）
