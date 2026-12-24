@@ -1,6 +1,6 @@
 {
   "name": "opencode-lingee-auth",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenCode / magpie provider plugin for Kingdee Lingee (金蝶灵基): Kingdee Cloud web sign-in, account/password or SMS, with points quota",
   "type": "module",
   "main": "./index.mjs",
